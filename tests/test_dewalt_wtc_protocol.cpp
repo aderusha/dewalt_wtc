@@ -55,6 +55,28 @@ int main() {
   std::vector<int32_t> noise(256, 125);
   assert(!WtcProtocol::decode(noise, frame));
 
+  // Real DeWalt DCS525 START capture (~62.75 us half-symbol clock, 175 levels
+  // after RMT idle timeout truncates the 3 trailing upper-merged half-symbols).
+  const std::vector<int32_t> dcs525_start = {
+      -77,  47,  -77, 47,  -77, 47,  -85, 40,  -85, 40,  -85, 40,  -85, 47,
+      -85,  40,  -85, 40,  -85, 40,  -85, 37,  -87, 37,  -87, 45,  -87, 37,
+      -87,  37,  -87, 37,  -87, 37,  -87, 37,  -87, 37,  -85, 47,  -87, 37,
+      -85,  40,  -85, 40,  -85, 40,  -85, 47,  -77, 47,  -85, 40,  -85, 40,
+      -85,  40,  -85, 47,  -77, 47,  -85, 40,  -85, 40,  -85, 40,  -85, 40,
+      -85,  47,  -77, 47,  -85, 40,  -77, 45,  -87, 37,  -87, 37,  -87, 37,
+      -87,  45,  -87, 37,  -87, 37,  -87, 37,  -87, 37,  -85, 40,  -85, 47,
+      -77,  47,  -85, 40,  -85, 40,  -85, 40,  -85, 47,  -77, 110, -85, 40,
+      -147, 40,  -85, 40,  -85, 110, -77, 47,  -147, 40, -85, 102, -85, 47,
+      -147, 100, -80, 45,  -150, 37, -87, 37,  -87, 37,  -87, 107, -150, 37,
+      -87,  37,  -85, 110, -140, 110, -77, 47, -85, 40,  -85, 40,  -147, 110,
+      -77,  47,  -85, 40,  -147,
+  };
+  assert(WtcProtocol::decode(dcs525_start, frame));
+  assert(frame.family == WtcFamily::TOOL);
+  assert(frame.command == WtcCommand::START);
+  assert(frame.device_id == 0x19B08B);
+  assert(frame.payload == 0x19B08BDD);
+
   std::cout << "DeWalt WTC public protocol checks passed\n";
   return 0;
 }
