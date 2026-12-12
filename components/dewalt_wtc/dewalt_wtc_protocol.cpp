@@ -423,11 +423,11 @@ bool WtcProtocol::decode_clocked_tool_(const std::vector<int32_t> &timings, WtcF
   // even though its cumulative timing remains accurate. Tool actions provide
   // a useful clock anchor: the roughly 7.4 ms upper training tone immediately
   // precedes 55 zero bits. Re-sample after that tone on the observed
-  // 61.7-62.1 us grids and try several phases. The DCW620 capture is slower
-  // than the DCW220/DCH614 captures and cannot be recovered on the original
-  // 61.7/61.8 us-only grid. Integer tenths of a microsecond avoid floating
-  // point in this receive-path fallback.
-  constexpr uint32_t HALF_SYMBOL_TENTHS_US[] = {621, 618, 617};
+  // 61.7-62.8 us grids and try several phases. Slower tools such as the
+  // DCW620 (~62.1 us) and DCS525 (~62.75 us) cannot be recovered on the
+  // original 61.7/61.8 us-only grid. Integer tenths of a microsecond avoid
+  // floating point in this receive-path fallback.
+  constexpr uint32_t HALF_SYMBOL_TENTHS_US[] = {628, 625, 621, 618, 617};
   constexpr size_t MAX_CLOCKED_LEVELS = 192;
   constexpr size_t MINIMUM_PREFIX_BITS = 32;
   constexpr size_t MARKER_BITS = 2;
@@ -696,7 +696,7 @@ bool WtcProtocol::decode(const std::vector<int32_t> &timings, WtcFrame &frame,
   // A 3-12 ms upper training tone is unique to tool actions. Do not let a
   // tool's 10 variant header be consumed as the one-bit fixed-family marker,
   // which shifts the payload and creates a plausible but bogus toggle ID.
-  const bool exact_truncated_tool_window = levels.size() == 176U;
+  const bool exact_truncated_tool_window = levels.size() == 175U || levels.size() == 176U;
   const bool allow_fixed =
       !has_tool_training && !allow_missing_tool_terminal && !exact_truncated_tool_window;
 
@@ -720,28 +720,36 @@ bool WtcProtocol::decode(const std::vector<int32_t> &timings, WtcFrame &frame,
       return true;
   }
   // A complete tool frame has 178 physical halves; the captured transmitter
-  // omits its terminal lower half and RMT can omit the terminal upper half as
-  // well, leaving an exact 176-level window. That structure is sufficient to
-  // recover the known final command bit even when a chattery first copy did
-  // not establish the caller's tool-action context.
+  // omits its terminal lower half and RMT's idle timeout can omit the trailing
+  // upper-merged halves as well. STOP (0x9F, ending in 11) loses 2 halves
+  // (176-level window) while START (0xDD, ending in 01) loses 3 halves because
+  // bit 30's upper half merges into bit 31 and the upper-tone gap (175-level
+  // window). That structure is sufficient to recover the known final command
+  // bits even when a chattery first copy did not establish tool-action context.
   if (!allow_missing_tool_terminal && !exact_truncated_tool_window)
     return false;
 
-  // Some RMT windows end immediately before a tool frame's terminal one bit.
-  // Both known discrete command bytes (DD and 9F) end in one, so complete one
-  // Manchester pair only when the caller has already established tool-action
-  // context from a training tone followed by the long zero preamble.
+  // Some RMT windows end before a tool frame's trailing upper-merged halves.
+  // Both known discrete command bytes (DD and 9F) end in one, so complete
+  // either the final two (high, low) or three (high, high, low) half-symbols
+  // only when tool-action context or an exact truncated tool window is present.
   for (const bool physical_inverted : {false, true}) {
-    auto completed = levels;
-    completed.push_back(physical_inverted ? 0U : 1U);
-    completed.push_back(physical_inverted ? 1U : 0U);
-    if (decode_levels_(completed, frame, false))
-      return true;
-    for (const uint8_t leading : {uint8_t(0), uint8_t(1)}) {
-      auto prefixed = completed;
-      prefixed.insert(prefixed.begin(), leading);
-      if (decode_levels_(prefixed, frame, false))
+    const uint8_t high = physical_inverted ? 0U : 1U;
+    const uint8_t low = physical_inverted ? 1U : 0U;
+    for (const bool missing_three : {false, true}) {
+      auto completed = levels;
+      if (missing_three)
+        completed.push_back(high);
+      completed.push_back(high);
+      completed.push_back(low);
+      if (decode_levels_(completed, frame, false))
         return true;
+      for (const uint8_t leading : {uint8_t(0), uint8_t(1)}) {
+        auto prefixed = completed;
+        prefixed.insert(prefixed.begin(), leading);
+        if (decode_levels_(prefixed, frame, false))
+          return true;
+      }
     }
   }
   return false;

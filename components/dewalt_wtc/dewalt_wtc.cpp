@@ -352,6 +352,24 @@ bool DewaltWtcComponent::process_rmt_capture_() {
         this->rmt_rolling_timings_.begin() + signal.decode_start_index,
         this->rmt_rolling_timings_.end());
     decoded = WtcProtocol::decode(frame_timings, frame, tool_context_enabled);
+#if ESPHOME_LOG_LEVEL >= ESPHOME_LOG_LEVEL_VERY_VERBOSE
+    if (!decoded) {
+      ESP_LOGVV(TAG, "RX rejected frame (%u timings, tool_ctx=%d):",
+                static_cast<unsigned>(frame_timings.size()),
+                tool_context_enabled ? 1 : 0);
+      for (size_t start = 0; start < frame_timings.size(); start += 40) {
+        std::string chunk;
+        const size_t end = std::min(start + 40, frame_timings.size());
+        for (size_t i = start; i < end; i++) {
+          if (i > start)
+            chunk += ',';
+          chunk += std::to_string(frame_timings[i]);
+        }
+        ESP_LOGVV(TAG, "  [%u..%u]: %s", static_cast<unsigned>(start),
+                  static_cast<unsigned>(end - 1), chunk.c_str());
+      }
+    }
+#endif
     if (this->rx_signature_decode_budget_ > 0)
       this->rx_signature_decode_budget_--;
     const uint32_t decode_elapsed_us = micros() - decode_started_us;
